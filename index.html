@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>記帳圖鑑</title>
+  <link rel="manifest" href="./manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/dexie@4.0.10/dist/dexie.js"></script>
+  <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; -webkit-tap-highlight-color: transparent; }
+    .rarity-N { border-color: #64748b; background: linear-gradient(145deg, #1e293b, #0f172a); }
+    .rarity-R { border-color: #3b82f6; background: linear-gradient(145deg, #172554, #0f172a); box-shadow: 0 0 10px rgba(59,130,246,0.2); }
+    .rarity-SR { border-color: #a855f7; background: linear-gradient(145deg, #3b0764, #0f172a); box-shadow: 0 0 12px rgba(168,85,247,0.3); }
+    .rarity-SSR { border-color: #eab308; background: linear-gradient(145deg, #422006, #0f172a); box-shadow: 0 0 15px rgba(234,179,8,0.4); }
+  </style>
+</head>
+<body class="pb-24 select-none">
+
+  <!-- 頂部導覽與捷徑快速貼上 -->
+  <header class="sticky top-0 z-20 bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 py-3 flex justify-between items-center">
+    <h1 class="text-lg font-bold tracking-wider text-amber-400">🃏 記帳圖鑑</h1>
+    <button onclick="pasteFromShortcut()" class="bg-emerald-600 active:bg-emerald-700 text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1 shadow">
+      📋 貼上捷徑記帳
+    </button>
+  </header>
+
+  <!-- 主畫面分頁容器 -->
+  <main class="p-4 max-w-md mx-auto">
+
+    <!-- 分頁 1：新增記帳 -->
+    <section id="tab-add" class="space-y-4">
+      <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-slate-400">金額 (TWD)</label>
+            <input id="inp-amount" type="number" inputmode="numeric" placeholder="0" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-lg font-bold text-amber-400 focus:outline-none focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">分類</label>
+            <select id="inp-category" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+              <option value="食物">🍔 食物</option>
+              <option value="飲品">🧋 飲品</option>
+              <option value="交通">🚇 交通</option>
+              <option value="娛樂">🎮 娛樂</option>
+              <option value="消費">🛍️ 消費</option>
+              <option value="3C">💻 3C</option>
+              <option value="居家">🏠 居家</option>
+              <option value="醫藥">💊 醫藥</option>
+              <option value="其他">📦 其他</option>
+              <option value="收入">💰 收入 (萬用催化卡)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-slate-400">品項名稱 (即卡牌名)</label>
+            <input id="inp-note" type="text" placeholder="例：咖啡、捷運" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-amber-500" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">帳戶</label>
+            <select id="inp-account" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+              <option value="悠遊Cube|6">悠遊Cube</option>
+              <option value="國泰Cube|5">國泰Cube</option>
+              <option value="現金|4">現金</option>
+              <option value="華南|0">華南</option>
+              <option value="悠遊卡黑|1">悠遊卡黑</option>
+              <option value="郵局|2">郵局</option>
+            </select>
+          </div>
+        </div>
+
+        <button onclick="handleAddRecord()" class="w-full bg-amber-500 active:bg-amber-600 text-slate-950 font-bold py-3 rounded-xl shadow-lg mt-2">
+          記帳並抽取卡牌 ✨
+        </button>
+      </div>
+
+      <!-- 最近 10 筆記帳明細 -->
+      <div>
+        <h2 class="text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">近期帳務明細</h2>
+        <div id="recent-records" class="space-y-2 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- 分頁 2：卡牌融合室 -->
+    <section id="tab-fuse" class="hidden space-y-4">
+      <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 text-center">
+        <p class="text-xs text-slate-400 mb-3">點擊下方兩張手牌放入融合槽（100% 強制合成）</p>
+        <div class="flex items-center justify-center gap-3">
+          <div id="slot-a" onclick="clearSlot('A')" class="w-28 h-36 rounded-xl border-2 border-dashed border-slate-600 flex flex-col items-center justify-center p-2 cursor-pointer">
+            <span class="text-xs text-slate-500">素材 A</span>
+          </div>
+          <span class="text-xl font-bold text-amber-400">+</span>
+          <div id="slot-b" onclick="clearSlot('B')" class="w-28 h-36 rounded-xl border-2 border-dashed border-slate-600 flex flex-col items-center justify-center p-2 cursor-pointer">
+            <span class="text-xs text-slate-500">素材 B</span>
+          </div>
+        </div>
+        <button id="btn-fuse" onclick="executeFusion()" disabled class="w-full mt-4 bg-purple-600 disabled:bg-slate-700 disabled:text-slate-500 active:bg-purple-700 text-white font-bold py-3 rounded-xl transition">
+          開始融合 🔮
+        </button>
+      </div>
+
+      <div>
+        <div class="flex justify-between items-center mb-2">
+          <h2 class="text-xs font-semibold text-slate-400">持有手牌庫（點擊選取）</h2>
+          <span id="hand-count" class="text-xs text-slate-500">0 張</span>
+        </div>
+        <div id="inventory-grid" class="grid grid-cols-3 gap-2.5"></div>
+      </div>
+    </section>
+
+    <!-- 分頁 3：永久圖鑑 -->
+    <section id="tab-dex" class="hidden space-y-3">
+      <div class="flex justify-between items-center">
+        <h2 class="text-sm font-bold text-slate-200">已解鎖圖鑑配方</h2>
+        <span id="dex-count" class="text-xs bg-slate-800 px-2.5 py-1 rounded-full text-amber-400">0 種</span>
+      </div>
+      <div id="dex-grid" class="grid grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- 分頁 4：設定與 CSV 備份 -->
+    <section id="tab-settings" class="hidden space-y-4">
+      <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 space-y-2">
+        <label class="text-xs font-semibold text-amber-400">Gemini API Key（僅存於本機）</label>
+        <input id="inp-apikey" type="password" placeholder="貼上 AIzaSy... 金鑰" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+        <button onclick="saveApiKey()" class="w-full bg-slate-700 active:bg-slate-600 py-2 rounded-xl text-sm font-semibold">儲存金鑰</button>
+      </div>
+
+      <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700 space-y-3">
+        <h3 class="text-sm font-bold">記帳城市 CSV 匯入 / 匯出</h3>
+        <p class="text-xs text-slate-400">匯入舊檔僅還原帳務統計，不會洗出大量手牌；未來新增記帳才會發卡。</p>
+        <label class="block w-full text-center bg-blue-600 active:bg-blue-700 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+          📂 匯入 Fortunecity-records.csv
+          <input type="file" accept=".csv" onchange="importCSV(event)" class="hidden" />
+        </label>
+        <button onclick="exportCSV()" class="w-full bg-slate-700 active:bg-slate-600 py-2.5 rounded-xl text-sm font-semibold">
+          💾 匯出相容格式 CSV 備份
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 抽卡 / 融合結果彈窗 -->
+  <div id="modal-result" class="fixed inset-0 z-50 bg-black/80 hidden flex items-center justify-center p-6">
+    <div id="modal-card-box" class="w-full max-w-xs rounded-3xl border-2 p-6 text-center space-y-3 transform transition">
+      <div id="modal-badge" class="text-xs font-bold tracking-widest uppercase text-amber-400">獲得新卡牌</div>
+      <div id="modal-emoji" class="text-6xl py-2">☕</div>
+      <div id="modal-rarity" class="inline-block px-2.5 py-0.5 rounded text-xs font-bold bg-slate-800">R</div>
+      <h3 id="modal-name" class="text-2xl font-black text-white">早八通勤魂</h3>
+      <p id="modal-desc" class="text-xs text-slate-300 leading-relaxed">還沒醒就已經在車廂裡被擠成美式咖啡。</p>
+      <button onclick="closeModal()" class="w-full mt-4 bg-white text-slate-900 font-bold py-2.5 rounded-xl">收進牌庫</button>
+    </div>
+  </div>
+
+  <!-- 底部導覽列 -->
+  <nav class="fixed bottom-0 inset-x-0 bg-slate-900 border-t border-slate-800 flex justify-around py-2.5 text-xs">
+    <button onclick="switchTab('add')" class="nav-btn text-amber-400 flex flex-col items-center gap-1" data-tab="add"><span>📝</span><span>記帳</span></button>
+    <button onclick="switchTab('fuse')" class="nav-btn text-slate-400 flex flex-col items-center gap-1" data-tab="fuse"><span>🔮</span><span>融合</span></button>
+    <button onclick="switchTab('dex')" class="nav-btn text-slate-400 flex flex-col items-center gap-1" data-tab="dex"><span>📖</span><span>圖鑑</span></button>
+    <button onclick="switchTab('settings')" class="nav-btn text-slate-400 flex flex-col items-center gap-1" data-tab="settings"><span>⚙️</span><span>設定</span></button>
+  </nav>
+
+<script>
+  // 1. 初始化本地 IndexedDB 資料庫
+  const db = new Dexie('FortuneCardsDB');
+  db.version(1).stores({
+    records: '++id, recordedAt, category, account',
+    inventory: '++id, name, rarity, category',
+    recipes: 'recipeKey, resultName, discoveredAt'
+  });
+
+  let slotA = null, slotB = null;
+
+  const CATEGORY_EMOJI = {
+    '食物': '🍔', '飲品': '🧋', '交通': '🚇', '娛樂': '🎮',
+    '消費': '🛍️', '3C': '💻', '居家': '🏠', '醫藥': '💊', '其他': '📦', '收入': '✨'
+  };
+
+  function getRarity(amount, category) {
+    if (category === '收入') return 'SR';
+    if (amount >= 2000) return 'SSR';
+    if (amount >= 500) return 'SR';
+    if (amount >= 100) return 'R';
+    return 'N';
+  }
+
+  function formatNow() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth()+1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  // 2. 新增記帳並產出卡牌
+  async function handleAddRecord(overrideData = null) {
+    const amount = overrideData ? Number(overrideData.amount) : Number(document.getElementById('inp-amount').value);
+    const category = overrideData ? overrideData.category : document.getElementById('inp-category').value;
+    let rawNote = overrideData ? overrideData.note : document.getElementById('inp-note').value.trim();
+    const accVal = overrideData ? overrideData.account : document.getElementById('inp-account').value;
+    const [account, accountId] = accVal.includes('|') ? accVal.split('|') : [accVal, '4'];
+
+    if (!amount || amount <= 0) return alert('請輸入有效金額');
+    if (!rawNote) rawNote = category;
+
+    // 精簡「上班-捷運」這類前綴讓卡名更乾淨（原始帳務仍保留完整備註）
+    const cardName = rawNote.replace(/^(上班|下班)-/, '');
+    const rarity = getRarity(amount, category);
+    const emoji = CATEGORY_EMOJI[category] || '🃏';
+
+    await db.records.add({
+      account, accountId: Number(accountId), category, amount,
+      currency: 'TWD', recordedAt: formatNow(), note: rawNote
+    });
+
+    // 加入手牌庫（相同卡名與稀有度自動堆疊）
+    const existing = await db.inventory.where({ name: cardName, rarity }).first();
+    if (existing) {
+      await db.inventory.update(existing.id, { count: existing.count + 1 });
+    } else {
+      await db.inventory.add({ name: cardName, category, rarity, emoji, count: 1 });
+    }
+
+    if (!overrideData) {
+      document.getElementById('inp-amount').value = '';
+      document.getElementById('inp-note').value = '';
+    }
+
+    showCardModal('記帳獲得卡牌！', cardName, emoji, rarity, `消費 $${amount} 元（${category}）轉化而成的素材卡。`);
+    renderRecentRecords();
+  }
+
+  // 3. 100% 強制融合引擎 (串接 Gemini 2.5 Flash)
+  async function executeFusion() {
+    if (!slotA || !slotB) return;
+    const apiKey = localStorage.getItem('GEMINI_API_KEY');
+    if (!apiKey) return alert('請先至「設定」頁面輸入 Gemini API Key！');
+
+    const btn = document.getElementById('btn-fuse');
+    btn.disabled = true;
+    btn.textContent = '鍊成中... ⏳';
+
+    try {
+      const pair = [slotA.name, slotB.name].sort();
+      const recipeKey = `${pair[0]}+${pair[1]}`;
+      let recipe = await db.recipes.get(recipeKey);
+
+      if (!recipe) {
+        const prompt = `將以下兩張卡牌融合成一張全新概念卡：\n卡A：「${slotA.name}」（分類：${slotA.category}，稀有度：${slotA.rarity}）\n卡B：「${slotB.name}」（分類：${slotB.category}，稀有度：${slotB.rarity}）`;
+
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: "你是一個腦洞大開的卡牌合成引擎。無論玩家給你哪兩個詞彙，你都「絕對不能」說無法合成，必須強行硬湊出一個合理、幽默、生活化或充滿想像力的全新名詞（2~6個中文字）。若其中一張是『收入』類卡，請產出更高級或荒謬的升級版。" }]
+            },
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 1.1,
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: "OBJECT",
+                properties: {
+                  resultName: { type: "STRING", description: "合成後的新卡牌名稱，2到6個字" },
+                  emoji: { type: "STRING", description: "最能代表這張新卡的單一 Emoji" },
+                  rarity: { type: "STRING", enum: ["N", "R", "SR", "SSR"] },
+                  description: { type: "STRING", description: "一句幽默、有梗的卡牌說明（25字以內）" }
+                },
+                required: ["resultName", "emoji", "rarity", "description"]
+              }
+            }
+          })
+        });
+
+        if (!res.ok) throw new Error(`API 錯誤 (${res.status})，請檢查金鑰或網路`);
+        const data = await res.json();
+        const parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+
+        recipe = {
+          recipeKey,
+          inputA: pair[0],
+          inputB: pair[1],
+          resultName: parsed.resultName,
+          emoji: parsed.emoji,
+          rarity: parsed.rarity,
+          description: parsed.description,
+          discoveredAt: formatNow()
+        };
+        await db.recipes.put(recipe);
+      }
+
+      // 扣除消耗的兩張手牌
+      await consumeCard(slotA.id);
+      await consumeCard(slotB.id);
+
+      // 將新合成的卡放回手牌庫（可繼續往上合成！）
+      const existingResult = await db.inventory.where({ name: recipe.resultName, rarity: recipe.rarity }).first();
+      if (existingResult) {
+        await db.inventory.update(existingResult.id, { count: existingResult.count + 1 });
+      } else {
+        await db.inventory.add({ name: recipe.resultName, category: '融合', rarity: recipe.rarity, emoji: recipe.emoji, count: 1 });
+      }
+
+      clearSlot('A');
+      clearSlot('B');
+      await renderInventory();
+      showCardModal('✨ 融合成功！', recipe.resultName, recipe.emoji, recipe.rarity, recipe.description);
+
+    } catch (err) {
+      alert('融合失敗：' + err.message);
+    } finally {
+      btn.textContent = '開始融合 🔮';
+      updateFuseButton();
+    }
+  }
+
+  async function consumeCard(id) {
+    const item = await db.inventory.get(id);
+    if (!item) return;
+    if (item.count > 1) await db.inventory.update(id, { count: item.count - 1 });
+    else await db.inventory.delete(id);
+  }
+
+  // 4. iPhone 捷徑資料接收（支援剪貼簿格式：FC|金額|分類|品項|帳戶）
+  async function pasteFromShortcut() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.startsWith('FC|')) {
+        return alert('剪貼簿內沒有捷徑記帳資料！\n格式應為：FC|金額|分類|品項|帳戶');
+      }
+      const [, amount, category, note, account] = text.split('|');
+      await navigator.clipboard.writeText(''); // 清空避免重複入帳
+      await handleAddRecord({ amount, category, note, account });
+    } catch (e) {
+      alert('無法讀取剪貼簿，請確認已允許貼上權限。');
+    }
+  }
+
+  // 5. 記帳城市 CSV 匯入與匯出
+  function importCSV(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (results) => {
+        const rows = results.data.map(r => ({
+          account: r['Account'] || '現金',
+          accountId: Number(r['Account ID'] || 4),
+          category: r['Category'] || '其他',
+          amount: Number(r['Amount'] || 0),
+          currency: r['Currency'] || 'TWD',
+          recordedAt: r['Recorded At'] || formatNow(),
+          note: r['note'] || ''
+        }));
+        await db.records.bulkAdd(rows);
+        alert(`成功匯入 ${rows.length} 筆歷史帳務！`);
+        renderRecentRecords();
+      }
+    });
+  }
+
+  async function exportCSV() {
+    const all = await db.records.toArray();
+    const formatted = all.map(r => ({
+      'Account': r.account,
+      'Category': r.category,
+      'Amount': r.amount,
+      'Currency': r.currency,
+      'Recorded At': r.recordedAt,
+      'note': r.note,
+      'Account ID': r.accountId
+    }));
+    const csv = '\uFEFF' + Papa.unparse(formatted); // 加上 BOM 確保 Excel 開啟不亂碼
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Fortunecity-records-${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+  }
+
+  // 6. UI 渲染與互動邏輯
+  function switchTab(tab) {
+    ['add', 'fuse', 'dex', 'settings'].forEach(t => {
+      document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+    });
+    document.querySelectorAll('.nav-btn').forEach(b => {
+      b.classList.toggle('text-amber-400', b.dataset.tab === tab);
+      b.classList.toggle('text-slate-400', b.dataset.tab !== tab);
+    });
+    if (tab === 'add') renderRecentRecords();
+    if (tab === 'fuse') renderInventory();
+    if (tab === 'dex') renderDex();
+    if (tab === 'settings') document.getElementById('inp-apikey').value = localStorage.getItem('GEMINI_API_KEY') || '';
+  }
+
+  async function renderRecentRecords() {
+    const list = await db.records.orderBy('id').reverse().limit(10).toArray();
+    document.getElementById('recent-records').innerHTML = list.map(r => `
+      <div class="bg-slate-800/50 border border-slate-800 px-3 py-2.5 rounded-xl flex justify-between items-center">
+        <div>
+          <div class="font-semibold text-slate-200">${r.note || r.category} <span class="text-xs text-slate-500 font-normal">· ${r.account}</span></div>
+          <div class="text-[11px] text-slate-500">${r.recordedAt} · ${r.category}</div>
+        </div>
+        <div class="font-bold ${r.category === '收入' ? 'text-emerald-400' : 'text-slate-200'}">$${r.amount}</div>
+      </div>
+    `).join('') || '<p class="text-xs text-slate-500 text-center py-4">尚無紀錄</p>';
+  }
+
+  async function renderInventory() {
+    const cards = await db.inventory.toArray();
+    document.getElementById('hand-count').textContent = `${cards.reduce((s, c) => s + c.count, 0)} 張`;
+    document.getElementById('inventory-grid').innerHTML = cards.map(c => `
+      <div onclick="selectCard(${c.id})" class="rarity-${c.rarity} border-2 rounded-xl p-2.5 text-center relative cursor-pointer active:scale-95 transition">
+        <span class="absolute top-1 right-1.5 text-[10px] font-bold bg-black/50 px-1.5 rounded text-slate-300">x${c.count}</span>
+        <div class="text-3xl my-1">${c.emoji}</div>
+        <div class="text-xs font-bold truncate">${c.name}</div>
+        <div class="text-[10px] text-slate-400">${c.rarity}</div>
+      </div>
+    `).join('') || '<p class="col-span-3 text-xs text-slate-500 text-center py-6">目前沒有手牌，快去記帳抽卡！</p>';
+  }
+
+  async function selectCard(id) {
+    const card = await db.inventory.get(id);
+    if (!card) return;
+    if (!slotA) {
+      slotA = card;
+      renderSlot('slot-a', card);
+    } else if (!slotB) {
+      if (slotA.id === card.id && card.count < 2) return alert('這張卡只有 1 張，無法自己跟自己融合！');
+      slotB = card;
+      renderSlot('slot-b', card);
+    }
+    updateFuseButton();
+  }
+
+  function renderSlot(elId, card) {
+    const el = document.getElementById(elId);
+    el.className = `w-28 h-36 rounded-xl border-2 rarity-${card.rarity} flex flex-col items-center justify-center p-2 cursor-pointer`;
+    el.innerHTML = `<div class="text-4xl mb-1">${card.emoji}</div><div class="text-xs font-bold text-center line-clamp-2">${card.name}</div><div class="text-[10px] text-slate-400 mt-1">點擊移除</div>`;
+  }
+
+  function clearSlot(which) {
+    if (which === 'A') {
+      slotA = null;
+      const el = document.getElementById('slot-a');
+      el.className = 'w-28 h-36 rounded-xl border-2 border-dashed border-slate-600 flex flex-col items-center justify-center p-2 cursor-pointer';
+      el.innerHTML = '<span class="text-xs text-slate-500">素材 A</span>';
+    } else {
+      slotB = null;
+      const el = document.getElementById('slot-b');
+      el.className = 'w-28 h-36 rounded-xl border-2 border-dashed border-slate-600 flex flex-col items-center justify-center p-2 cursor-pointer';
+      el.innerHTML = '<span class="text-xs text-slate-500">素材 B</span>';
+    }
+    updateFuseButton();
+  }
+
+  function updateFuseButton() {
+    document.getElementById('btn-fuse').disabled = !(slotA && slotB);
+  }
+
+  async function renderDex() {
+    const list = await db.recipes.toArray();
+    document.getElementById('dex-count').textContent = `${list.length} 種`;
+    document.getElementById('dex-grid').innerHTML = list.map(r => `
+      <div class="rarity-${r.rarity} border rounded-xl p-3 space-y-1">
+        <div class="flex justify-between items-center">
+          <span class="text-2xl">${r.emoji}</span>
+          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/40">${r.rarity}</span>
+        </div>
+        <div class="font-bold text-sm text-white">${r.resultName}</div>
+        <div class="text-[10px] text-amber-400/80">${r.inputA} + ${r.inputB}</div>
+        <p class="text-[11px] text-slate-300 leading-snug pt-1">${r.description}</p>
+      </div>
+    `).join('') || '<p class="col-span-2 text-xs text-slate-500 text-center py-6">尚未解鎖任何融合圖鑑</p>';
+  }
+
+  function showCardModal(badge, name, emoji, rarity, desc) {
+    document.getElementById('modal-badge').textContent = badge;
+    document.getElementById('modal-name').textContent = name;
+    document.getElementById('modal-emoji').textContent = emoji;
+    document.getElementById('modal-rarity').textContent = rarity;
+    document.getElementById('modal-desc').textContent = desc;
+    document.getElementById('modal-card-box').className = `w-full max-w-xs rounded-3xl border-2 p-6 text-center space-y-3 rarity-${rarity}`;
+    document.getElementById('modal-result').classList.remove('hidden');
+  }
+
+  function closeModal() { document.getElementById('modal-result').classList.add('hidden'); }
+  function saveApiKey() {
+    localStorage.setItem('GEMINI_API_KEY', document.getElementById('inp-apikey').value.trim());
+    alert('API Key 已安全儲存於手機本地！');
+  }
+
+  // 啟動時渲染初始帳務
+  renderRecentRecords();
+</script>
+</body>
+</html>
